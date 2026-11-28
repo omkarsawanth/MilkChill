@@ -1,30 +1,252 @@
-# MilkChill Monitor
+<div align="center">
 
-Industrial IoT web application for monitoring milk chilling container temperatures using an ESP32 and dual DS18B20 sensors.
+# ❄️ MilkChill Monitor
 
-## Project Structure
+### Real-Time Cold-Chain IoT Telemetry, Predictive Diagnostics & Edge-to-Cloud Thermal Monitoring
 
-- `frontend/` — React + TypeScript + Vite + Tailwind CSS + Recharts + Lucide UI
-- `backend/` — Python FastAPI + WebSockets + MySQL backend
+[![Frontend](https://img.shields.io/badge/Frontend-React%2019%20%7C%20TypeScript%20%7C%20Tailwind%20v4-0284c7?style=for-the-badge)](./frontend)
+[![Backend](https://img.shields.io/badge/Backend-FastAPI%20%7C%20WebSockets%20%7C%20MySQL%208-0b162c?style=for-the-badge)](./backend)
+[![Edge](https://img.shields.io/badge/Firmware-ESP32%20%7C%20Arduino%20IDE%202.x-d97706?style=for-the-badge)](./firmware/milkchill_esp32)
+[![Tests](https://img.shields.io/badge/Backend%20Tests-13%20Passed-16a34a?style=for-the-badge)](./backend/tests)
 
-## Hardware Configuration (Arduino IDE 2.x)
+*From a dual-probe DS18B20 OneWire bus and local 128×64 OLED display on an ESP32, through FastAPI validation and MySQL 8 persistence, to live WebSocket dashboards and explainable 30-minute thermal forecasting.*
 
-- **MCU**: ESP32 development board (2.4 GHz mobile hotspot)
-- **DS18B20 Sensor 1 (Inside Container)**: OneWire DATA on `GPIO 4`
-- **DS18B20 Sensor 2 (Outside Ambient)**: OneWire DATA on `GPIO 4`
-- **OLED Display**: SSD1306 128×64 I2C (`0x3C`), `SDA = GPIO 21`, `SCL = GPIO 22`
+</div>
 
-## Running the Application
+---
 
-### 1. Frontend
-```powershell
-npm run dev
+## Table of Contents
+
+- [Overview & Core Capabilities](#-overview--core-capabilities)
+- [Web Application Screenshots](#-web-application-screenshots)
+- [How It Works & Communicates](#-how-it-works--communicates)
+- [How Data Is Stored & Isolated](#-how-data-is-stored--isolated)
+- [Predictive Monitoring & Diagnostics Engine](#-predictive-monitoring--diagnostics-engine)
+- [Hardware Configuration (ESP32 + Arduino IDE 2.x)](#-hardware-configuration-esp32--arduino-ide-2x)
+- [Observed Results & Verification](#-observed-results--verification)
+- [Quick Start](#-quick-start)
+- [Repository Layout](#-repository-layout)
+
+---
+
+## 🧭 Overview & Core Capabilities
+
+**MilkChill Monitor** tracks the internal chilling temperature of a milk container alongside its surrounding ambient environment in real time. The platform is engineered around three principles:
+
+1. **Edge Resilience**: The ESP32 samples both DS18B20 sensors every **2 seconds** and renders temperatures locally on an SSD1306 OLED (`0x3C`) **independently of Wi-Fi or internet availability**.
+2. **Strict Data Integrity**: Simulated readings (used for offline UI testing) and real `HARDWARE` readings from the ESP32 are **never mixed**. Hardware mode activates only after valid readings arrive from **both** sensors, and automatically switches to `OFFLINE` if the device heartbeat times out.
+3. **Explainable Intelligence**: Rather than opaque black-box alerts, the diagnostic engine (`milkchill-diag-v1.0`) pairs rolling statistics, gap-aware segment splitting, and recency-weighted linear trend projections with human-readable evidence and confidence intervals.
+
+---
+
+## 📸 Web Application Screenshots
+
+### Live Monitoring Dashboard
+Real-time inside & outside temperature cards, 1h/6h/12h/24h Recharts trend graph, device & sensor bus health, thermal differential (`ΔT`), and live data-source badge.
+
+![MilkChill Monitor Live Dashboard](docs/screenshots/dashboard.png)
+
+### Predictive Monitoring & Intelligent Diagnostics (`HARDWARE` MySQL Telemetry)
+Dedicated intelligence workspace displaying hardware data sufficiency assessment, per-sensor diagnostics, 30-minute forecasts with 95% prediction intervals, cooling recovery metrics, and persisted findings.
+
+![MilkChill Monitor Intelligence Page](docs/screenshots/intelligence.png)
+
+### Thermal Analytics & Historical Telemetry Log
+Interval comparison charts (`Analytics`) and an accessible, container-responsive telemetry table with CSV export (`Temperature History`).
+
+| Thermal Analytics | Temperature History |
+| :---: | :---: |
+| ![Thermal Analytics](docs/screenshots/analytics.png) | ![Temperature History](docs/screenshots/history.png) |
+
+### Device Management & Telemetry Contract
+Hardware GPIO wiring reference, live WebSocket & dual-sensor readiness checklist, and expected `POST /api/v1/telemetry` payload contract.
+
+![Device Management](docs/screenshots/device-management.png)
+
+---
+
+## 🔄 How It Works & Communicates
+
+### System Architecture
+
+```mermaid
+flowchart LR
+  subgraph Edge["ESP32 Hardware Node (Arduino IDE 2.x)"]
+    S1["DS18B20 #1 (Inside)\nGPIO 4 OneWire"] --> MCU["ESP32 MCU\n2s read / 5s upload"]
+    S2["DS18B20 #2 (Outside)\nGPIO 4 OneWire"] --> MCU
+    MCU --> OLED["SSD1306 128x64 OLED\nI2C 0x3C (GPIO 21/22)"]
+  end
+
+  subgraph Cloud["FastAPI Backend (Python 3.11)"]
+    API["POST /api/v1/telemetry\nPydantic & ISO-8601 Validation"]
+    DIAG["Intelligence Engine\nmilkchill-diag-v1.0"]
+    HB["Heartbeat Monitor Loop\n15s Offline Watchdog"]
+    WS["WebSocket Manager\n/ws/telemetry"]
+  end
+
+  DB[("MySQL 8\nmilkchill_monitor")]
+  UI["React + TypeScript + Recharts\nIndustrial IoT Dashboard"]
+
+  MCU -- "HTTP/HTTPS POST (5s)\n2.4 GHz Hotspot + NTP UTC" --> API
+  API --> DB
+  API --> DIAG
+  DIAG --> DB
+  HB --> DB
+  API -- "telemetry_update" --> WS
+  DIAG -- "intelligence_update" --> WS
+  HB -- "device_status (OFFLINE)" --> WS
+  WS <-- "Live JSON Stream" --> UI
 ```
 
-### 2. Backend (FastAPI + MySQL + WebSockets)
+### Real-Time Communication Protocol
+
+```mermaid
+sequenceDiagram
+  participant ESP as ESP32 (MILK_ESP32_01)
+  participant API as FastAPI Backend
+  participant SQL as MySQL 8
+  participant WS as WebSocket Clients (React)
+
+  ESP->>ESP: Read DS18B20 #1 & #2 every 2s, update OLED
+  ESP->>API: POST /api/v1/telemetry (every 5s, NTP UTC ISO-8601)
+  API->>API: Validate bounds (-55..125 °C) & timestamp skew
+  API->>SQL: Insert telemetry_readings + upsert device_status
+  API-->>ESP: 201 Created
+  API->>WS: Broadcast telemetry_update (reading + device readiness)
+  API->>SQL: Run evaluate_device_intelligence() & sync findings
+  API->>WS: Broadcast intelligence_update (forecasts + diagnostics)
+  Note over API,WS: If >15s elapses without heartbeat, Heartbeat Loop broadcasts OFFLINE
+```
+
+### Mode Transition Rules (Never Mixing Data)
+
+- **`SIMULATED` Mode**: Generates test readings every 2 seconds in client memory (`~2–8 °C` inside, `~24–35 °C` outside) when no live dual-sensor hardware stream is active.
+- **`HARDWARE` Mode**: Activates **only** when the backend confirms `seen_valid_inside == true` **and** `seen_valid_outside == true` with an active heartbeat. Simulation stops immediately and real ESP32 readings take over.
+- **`OFFLINE` State**: If the ESP32 stops sending heartbeats for more than `15` seconds, the backend broadcasts `esp32_online: false` and the dashboard switches to `OFFLINE` **without falling back to or mixing in simulated data**.
+
+---
+
+## 🗄️ How Data Is Stored & Isolated
+
+All production telemetry is persisted in **MySQL 8** (`milkchill_monitor`, schema defined in [backend/schema.sql](backend/schema.sql) and [backend/app/models.py](backend/app/models.py)) using three normalized tables:
+
+| Table | Purpose | Key Columns & Indexing |
+| :--- | :--- | :--- |
+| **`telemetry_readings`** | Immutable time-series log of every validated ESP32 packet | `device_id`, `inside_temperature`, `outside_temperature`, `inside_sensor_status`, `outside_sensor_status`, `reading_timestamp` (UTC), `received_at`, `source='HARDWARE'`, indexed on `(device_id, reading_timestamp)` |
+| **`device_status`** | Current heartbeat and dual-sensor readiness state per ESP32 | `device_id` (PK), `last_heartbeat`, `seen_valid_inside`, `seen_valid_outside`, `hardware_ready`, `last_inside_temperature`, `last_outside_temperature` |
+| **`intelligence_findings`** | Deduplicated anomalies, sensor diagnostics, and predictive warnings | `finding_key`, `category` (`anomaly` / `diagnostic` / `predictive_warning`), `severity`, `explanation`, `algorithm_version`, `detected_at`, `last_seen_at`, `acknowledged`, `acknowledged_at` |
+
+### Validation & Data Hygiene
+- **Physical Bounds**: Rejects `NaN`, `Inf`, `DEVICE_DISCONNECTED_C` (`-127.0`), and temperatures outside the DS18B20 datasheet range (`-55.0` to `+125.0 °C`) with HTTP `422`.
+- **Timestamp Integrity**: Rejects malformed timestamps or timestamps more than `5` minutes in the future; normalizes all timestamps to UTC.
+- **Deduplication**: Repeated telemetry cycles update `last_seen_at` on active unacknowledged findings (`finding_key`) and respect a 15-minute cooldown after operator acknowledgement instead of flooding duplicate alerts.
+
+---
+
+## 🧠 Predictive Monitoring & Diagnostics Engine
+
+Implemented in [backend/app/services/intelligence_service.py](backend/app/services/intelligence_service.py) (`milkchill-diag-v1.0`), strictly querying `source == 'HARDWARE'` rows from MySQL:
+
+| Capability | Method & Guardrails |
+| :--- | :--- |
+| **Anomaly Detection** | Splits continuous segments at telemetry gaps `> 60s` so rate calculations never divide across outages. Detects unusual inside warming (`>= +0.25 °C/min`), volatility spikes (`σ >= max(0.8 °C, 2.5 × baseline_σ)`), sudden steps (`>= 1.5 °C` in `<= 30s`), and missing/offline streams. |
+| **Sensor Diagnostics** | Flags implausible EMI/wiring jumps (`>= 5.0 °C` in `<= 20s`), frozen sensors (`0.00 °C` variance over `>= 30` consecutive samples AND `>= 180s`, avoiding false alarms on `0.0625 °C` DS18B20 LSB quantization), communication gaps (`> max(20s, 3 × median_cadence)`), and monotonic drift (`>= 36` samples over `>= 15 min`, `R² >= 0.65`, sign consistency `>= 70%`). *Software diagnostics assess signal plausibility only and do not verify physical calibration.* |
+| **Cooling Performance** | Tracks inside/outside differential (`ΔT`), 5-minute OLS cooling/warming rate (`°C/min`), trend classification, and historical excursion recovery time. *Explicitly distinguished from compressor power or refrigeration COP efficiency.* |
+| **30-Min Forecasting** | Separate inside and outside projections (`+5`, `+10`, `+15`, `+30 min`) using exponentially recency-weighted OLS (`10 min` half-life) with residual 95% prediction intervals (minimum `±0.15 °C` half-width floor) and threshold-crossing warnings. Refuses predictions (`insufficient_data`) below `24` continuous samples / `120s` span. |
+
+---
+
+## 🔌 Hardware Configuration (ESP32 + Arduino IDE 2.x)
+
+| Component | Interface | ESP32 Pin / Address | Notes |
+| :--- | :--- | :--- | :--- |
+| **DS18B20 Sensor 1 (Inside)** | 1-Wire Digital | `GPIO 4` (`DATA`) | 4.7 kΩ pull-up to `3.3V` |
+| **DS18B20 Sensor 2 (Outside)** | 1-Wire Digital | `GPIO 4` (`DATA`) | Shared OneWire bus; index swap supported in `config.h` |
+| **SSD1306 OLED (128×64)** | I2C (`0x3C`) | `SDA = GPIO 21`, `SCL = GPIO 22` | Updates every 2s regardless of Wi-Fi status |
+| **Wi-Fi Uplink** | 802.11 b/g/n (2.4 GHz) | Internal RF | Auto-reconnects; syncs UTC via NTP (`pool.ntp.org`, `time.nist.gov`); supports HTTP LAN & HTTPS TLS (`TLS_ROOT_CA`) |
+
+---
+
+## 📊 Observed Results & Verification
+
+### 1. Live Hardware Chilling Session Results (MySQL `milkchill_monitor`)
+Captured from physical `MILK_ESP32_01` telemetry stored in MySQL:
+- **Hardware Telemetry Volume**: `766` validated packets (`0` invalid/null values) spanning `148.2` minutes (`~2.47` hours) at a `5.0s` median sampling cadence.
+- **Thermal Range Observed**: Inside container chilled from `25.81 °C` down to **`3.81 °C`**, while outside ambient ranged from **`24.88 °C` to `32.69 °C`**.
+- **Thermal Differential**: Latest `ΔT (Outside - Inside)` reached **`21.13 °C`** (`mean ΔT = 6.94 °C`), with a trailing 5-minute cooling rate of `-0.045 °C/min`.
+- **Diagnostics Executed**: Inside DS18B20 classified `healthy` across all `766` samples; engine accurately identified real hotspot/power gaps (`8` gaps, max `2404s`) and transient outside steps without fabricating cooling recovery cycles (`0` cycles observed).
+
+> *Note: Short-term 30-minute forecasts are statistical trend projections with 95% prediction intervals and have not yet been backtested against independent multi-day milk-chilling cycles.*
+
+### 2. Automated Software Verification
+- **Backend (`pytest`)**: `.\.venv\Scripts\pytest.exe -v` in `backend/` (isolated in-memory SQLite session override) — **13 passed** (`5` telemetry/WebSocket/heartbeat tests + `8` Phase 9 intelligence tests covering normal quantization, sudden/implausible jumps, gradual rise & forecast crossing, frozen sensors, missing data/gaps, insufficient data, hardware/simulation isolation, and persistence/acknowledgement).
+- **Frontend (`TypeScript` + `Vite` + `ESLint`)**: `npm run build` (`tsc -b && vite build`) and `npm run lint` (`eslint .`) — **passed with exit code `0`**.
+
+---
+
+## 🚀 Quick Start
+
+### 1. Backend (FastAPI + MySQL 8)
 ```powershell
 cd backend
 copy .env.example .env
 # Edit .env with your MySQL credentials
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
 .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+### 2. Frontend (React + Vite)
+```powershell
+cd frontend
+npm install
+cd ..
+npm run dev
+```
+Open `http://localhost:5173/` in your browser.
+
+### 3. ESP32 Firmware (Arduino IDE 2.x)
+1. Copy `firmware/milkchill_esp32/config.example.h` to `firmware/milkchill_esp32/config.h`.
+2. Fill in your 2.4 GHz `WIFI_SSID`, `WIFI_PASSWORD`, and laptop LAN IP in `BACKEND_URL`.
+3. Install `OneWire`, `DallasTemperature`, `Adafruit SSD1306`, and `Adafruit GFX Library` in Arduino IDE 2.x.
+4. Open `firmware/milkchill_esp32/milkchill_esp32.ino` and upload to your ESP32.
+
+---
+
+## 📁 Repository Layout
+
+```text
+MilkChill/
+├── backend/
+│   ├── app/
+│   │   ├── services/
+│   │   │   ├── telemetry_service.py      # Ingestion, heartbeat & readiness state
+│   │   │   └── intelligence_service.py   # Phase 9 diagnostics, cooling & forecasts
+│   │   ├── config.py                     # Env settings & MySQL URL builder
+│   │   ├── database.py                   # SQLAlchemy engine & auto-schema init
+│   │   ├── main.py                       # FastAPI REST + WebSocket server
+│   │   ├── models.py                     # ORM tables (telemetry, device, findings)
+│   │   ├── schemas.py                    # Pydantic validation & DTOs
+│   │   └── websocket_manager.py          # Multi-client WS broadcast manager
+│   ├── tests/
+│   │   ├── test_telemetry.py             # Ingestion, WS & offline tests
+│   │   └── test_intelligence.py          # Phase 9 diagnostics & forecast tests
+│   ├── schema.sql                        # MySQL 8 DDL
+│   ├── requirements.txt
+│   └── .env.example
+├── firmware/
+│   └── milkchill_esp32/
+│       ├── milkchill_esp32.ino           # Arduino IDE 2.x ESP32 sketch
+│       ├── config.example.h              # Credential-free config template
+│       └── README.md
+├── frontend/
+│   └── src/
+│       ├── components/                   # Header, Sidebar, Cards, Chart, Status
+│       ├── hooks/useTelemetryStore.ts    # WS + Simulation + Intelligence state
+│       ├── pages/                        # Dashboard, Analytics, History, Intelligence, Alerts, Device, Settings
+│       ├── services/simulator.ts         # Isolated 2s test telemetry generator
+│       └── types/telemetry.ts
+├── docs/screenshots/                     # Live web app screenshots
+├── package.json                          # Root convenience npm scripts
+└── README.md
 ```

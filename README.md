@@ -162,101 +162,101 @@ Implemented in [backend/app/services/intelligence_service.py](backend/app/servic
 Every temperature decision, mode transition, anomaly trigger, and forecast in MilkChill Monitor is governed by deterministic equations across the firmware, frontend simulator, and backend diagnostics service (`milkchill-diag-v1.0`).
 
 ### 1. Sensor Validity & System Mode Decision
-12-bit DS18B20 readings have a quantization step of $\Delta T_{\text{LSB}} = \frac{1}{16}^\circ\text{C} = 0.0625^\circ\text{C}$. A sample $T$ is accepted as valid only if:
+12-bit DS18B20 readings have a quantization step of $\Delta T_{\mathrm{LSB}} = \frac{1}{16}^\circ\mathrm{C} = 0.0625^\circ\mathrm{C}$. A sample $T$ is accepted as valid only if:
 
-$$
-\text{valid}(T) \iff \text{status} = \text{"online"} \;\land\; \text{finite}(T) \;\land\; T \neq -127.0 \;\land\; -55.0 \le T \le 125.0
-$$
+```math
+\mathrm{valid}(T) \iff \text{status} = \text{"online"} \land \mathrm{finite}(T) \land T \neq -127.0 \land -55.0 \le T \le 125.0
+```
 
-System online status and active data source are decided from heartbeat age ($t_{\text{now}} - t_{\text{heartbeat}}$) and dual-sensor readiness:
+System online status and active data source are decided from heartbeat age ($t_{\mathrm{now}} - t_{\mathrm{heartbeat}}$) and dual-sensor readiness:
 
-$$
-\text{esp32\_online} = \big(t_{\text{now}} - t_{\text{heartbeat}} \le 15\text{ s}\big), \qquad \text{hardware\_ready} = \text{seen\_valid\_inside} \land \text{seen\_valid\_outside}
-$$
+```math
+\text{ESP32 Online} = (t_{\mathrm{now}} - t_{\mathrm{heartbeat}} \le 15\text{ s}), \qquad \text{Hardware Ready} = \text{Valid Inside} \land \text{Valid Outside}
+```
 
-$$
-\text{data\_source} =
+```math
+\text{Data Source} =
 \begin{cases}
 \text{SIMULATED} & \text{if simulation is enabled and hardware is not locked} \\
-\text{HARDWARE} & \text{if } \text{esp32\_online} \land \text{hardware\_ready} \\
+\text{HARDWARE} & \text{if ESP32 Online and Hardware Ready} \\
 \text{OFFLINE} & \text{otherwise (never falls back to simulated data)}
 \end{cases}
-$$
+```
 
 ### 2. Simulated Temperature Generation (2-Second Cadence)
-When simulation is active ([frontend/src/services/simulator.ts](frontend/src/services/simulator.ts)), inside and outside temperatures evolve via bounded mean-reverting random walks around $4.3^\circ\text{C}$ and $29.0^\circ\text{C}$:
+When simulation is active ([frontend/src/services/simulator.ts](frontend/src/services/simulator.ts)), inside and outside temperatures evolve via bounded mean-reverting random walks around $4.3^\circ\mathrm{C}$ and $29.0^\circ\mathrm{C}$:
 
-$$
-T_{\text{in}}(t + 2\text{s}) = \operatorname{clamp}\!\left(T_{\text{in}}(t) + 0.04\big(4.3 - T_{\text{in}}(t)\big) + 0.08\sin\!\left(\frac{2\pi (t \bmod 180)}{180}\right) + \mathcal{U}(-0.12, 0.12),\; 2.1,\; 7.8\right)
-$$
+```math
+T_{\mathrm{in}}(t + 2\text{s}) = \mathrm{clamp}\left(T_{\mathrm{in}}(t) + 0.04\big(4.3 - T_{\mathrm{in}}(t)\big) + 0.08\sin\left(\frac{2\pi (t \bmod 180)}{180}\right) + \mathcal{U}(-0.12, 0.12),\ 2.1,\ 7.8\right)
+```
 
-$$
-T_{\text{out}}(t + 2\text{s}) = \operatorname{clamp}\!\left(T_{\text{out}}(t) + 0.03\big(29.0 - T_{\text{out}}(t)\big) + \mathcal{U}(-0.15, 0.15),\; 24.2,\; 34.8\right)
-$$
+```math
+T_{\mathrm{out}}(t + 2\text{s}) = \mathrm{clamp}\left(T_{\mathrm{out}}(t) + 0.03\big(29.0 - T_{\mathrm{out}}(t)\big) + \mathcal{U}(-0.15, 0.15),\ 24.2,\ 34.8\right)
+```
 
 ### 3. Thermal Differential, Rate of Change & Cooling Recovery
-For timestamps paired within $\le 10\text{ s}$, the container thermal gradient is $\Delta T_i = T_{\text{outside},i} - T_{\text{inside},i}$.
+For timestamps paired within $\le 10\text{ s}$, the container thermal gradient is $\Delta T_i = T_{\mathrm{outside},i} - T_{\mathrm{inside},i}$.
 
-To prevent telemetry outages from skewing derivatives, time-series points are split into continuous segments wherever $\Delta t > 60\text{ s}$. Within the trailing $5$-minute continuous window ($x_k = (t_k - t_0)/60$ in minutes), the Ordinary Least Squares (OLS) temperature rate $m$ ($^\circ\text{C/min}$) and fit $R^2$ are:
+To prevent telemetry outages from skewing derivatives, time-series points are split into continuous segments wherever $\Delta t > 60\text{ s}$. Within the trailing $5$-minute continuous window ($x_k = (t_k - t_0)/60$ in minutes), the Ordinary Least Squares (OLS) temperature rate $m$ ($^\circ\mathrm{C/min}$) and fit $R^2$ are:
 
-$$
+```math
 m = \frac{\sum_k (x_k - \bar{x})(y_k - \bar{y})}{\sum_k (x_k - \bar{x})^2}, \qquad R^2 = \frac{\big(\sum_k (x_k - \bar{x})(y_k - \bar{y})\big)^2}{\sum_k (x_k - \bar{x})^2 \sum_k (y_k - \bar{y})^2}
-$$
+```
 
 Cooling trend classification:
 
-$$
-\text{trend} =
+```math
+\text{Trend} =
 \begin{cases}
-\text{cooling} & m_{\text{inside}} \le -0.05^\circ\text{C/min} \\
-\text{warming} & m_{\text{inside}} \ge +0.05^\circ\text{C/min} \\
-\text{steady} & |m_{\text{inside}}| < 0.05^\circ\text{C/min}
+\text{cooling} & m_{\mathrm{inside}} \le -0.05^\circ\mathrm{C/min} \\
+\text{warming} & m_{\mathrm{inside}} \ge +0.05^\circ\mathrm{C/min} \\
+\text{steady} & \lvert m_{\mathrm{inside}} \rvert < 0.05^\circ\mathrm{C/min}
 \end{cases}
-$$
+```
 
-When a warming excursion ($T_k - T_{\min,12} \ge 0.8^\circ\text{C}$ or $T_k > T_{\max}$) cools back below $\max(T_{\text{baseline}} + 0.25,\; T_{\max})$ with at least a $0.5^\circ\text{C}$ drop from its peak:
+When a warming excursion ($T_k - T_{\min,12} \ge 0.8^\circ\mathrm{C}$ or $T_k > T_{\max}$) cools back below $\max(T_{\mathrm{baseline}} + 0.25,\ T_{\max})$ with at least a $0.5^\circ\mathrm{C}$ drop from its peak:
 
-$$
-t_{\text{recovery}} = \frac{t_{\text{recovered}} - t_{\text{peak}}}{60}\;(\text{min}), \qquad r_{\text{cool}} = \frac{T_{\text{recovered}} - T_{\text{peak}}}{t_{\text{recovery}}}\;(^\circ\text{C/min})
-$$
+```math
+t_{\mathrm{recovery}} = \frac{t_{\mathrm{recovered}} - t_{\mathrm{peak}}}{60}\ (\text{min}), \qquad r_{\mathrm{cool}} = \frac{T_{\mathrm{recovered}} - T_{\mathrm{peak}}}{t_{\mathrm{recovery}}}\ (^\circ\mathrm{C/min})
+```
 
 ### 4. Anomaly & Sensor Diagnostic Threshold Rules
 Using sample standard deviation $\sigma = \sqrt{\frac{1}{N-1}\sum_{k=1}^{N}(y_k - \bar{y})^2}$ over the trailing $N \le 20$ samples vs. prior baseline:
 
 | Detection Rule | Mathematical Decision Criterion |
 | :--- | :--- |
-| **Unexpected Fluctuation** | $\sigma_{\text{recent}} \ge \max\!\big(0.8^\circ\text{C},\; 2.5\,\sigma_{\text{baseline}}\big)$ |
-| **Unusual Inside Rise** ($5\text{ min}, N \ge 6$) | $m_{\text{short}} \ge +0.25^\circ\text{C/min} \;\;\text{OR}\;\; \Big(\bar{y}_{\text{recent}} - \bar{y}_{\text{baseline}} \ge \max(1.5^\circ\text{C}, 3\sigma_{\text{baseline}}) \;\land\; m_{\text{short}} > 0.08^\circ\text{C/min}\Big)$ |
-| **Sudden Step Change** | $\Delta t \le 30\text{ s} \;\land\; |y_i - y_{i-1}| \ge 1.5^\circ\text{C}$ |
-| **Implausible Jump (Fault)** | $\Delta t \le 20\text{ s} \;\land\; |y_i - y_{i-1}| \ge 5.0^\circ\text{C}$ |
-| **Frozen Sensor** | $\max(y) - \min(y) = 0.00^\circ\text{C}$ across $N \ge 30$ consecutive samples and $\Delta t \ge 180\text{ s}$ |
-| **Potential Sensor Drift** ($N \ge 36, \ge 15\text{ min}$) | $|m_{\text{full}}| \ge 0.02^\circ\text{C/min} \;\land\; R^2 \ge 0.65 \;\land\; \max(p_+, p_-) \ge 0.70$ |
-| **Communication Interruption** | $\Delta t > \max\!\big(20\text{ s},\; 3 \times \operatorname{median}(\Delta t)\big)$ |
+| **Unexpected Fluctuation** | $\sigma_{\mathrm{recent}} \ge \max(0.8^\circ\mathrm{C}, 2.5 \sigma_{\mathrm{baseline}})$ |
+| **Unusual Inside Rise** ($5\text{ min}, N \ge 6$) | $m_{\mathrm{short}} \ge +0.25^\circ\mathrm{C/min}$ or both $\bar{y}_{\mathrm{recent}} - \bar{y}_{\mathrm{baseline}} \ge \max(1.5^\circ\mathrm{C}, 3\sigma_{\mathrm{baseline}})$ and $m_{\mathrm{short}} \gt 0.08^\circ\mathrm{C/min}$ |
+| **Sudden Step Change** | $\Delta t \le 30\text{ s}$ and $\lvert y_i - y_{i-1} \rvert \ge 1.5^\circ\mathrm{C}$ |
+| **Implausible Jump (Fault)** | $\Delta t \le 20\text{ s}$ and $\lvert y_i - y_{i-1} \rvert \ge 5.0^\circ\mathrm{C}$ |
+| **Frozen Sensor** | $\max(y) - \min(y) = 0.00^\circ\mathrm{C}$ across $N \ge 30$ consecutive samples and $\Delta t \ge 180\text{ s}$ |
+| **Potential Sensor Drift** ($N \ge 36, \ge 15\text{ min}$) | $\lvert m_{\mathrm{full}} \rvert \ge 0.02^\circ\mathrm{C/min}$, $R^2 \ge 0.65$, and $\max(p_+, p_-) \ge 0.70$ |
+| **Communication Interruption** | $\Delta t \gt \max(20\text{ s}, 3 \times \mathrm{median}(\Delta t))$ |
 
 ### 5. Short-Term Forecasting & 95% Prediction Interval
-On a trailing continuous segment ($\le 30\text{ min}$, $N \ge 24$, span $\ge 120\text{ s}$) with relative time $x_k = (t_k - t_{\text{end}})/60 \le 0$, exponential recency weights with a $10$-minute half-life give recent thermal dynamics higher influence:
+On a trailing continuous segment ($\le 30\text{ min}$, $N \ge 24$, span $\ge 120\text{ s}$) with relative time $x_k = (t_k - t_{\mathrm{end}})/60 \le 0$, exponential recency weights with a $10$-minute half-life give recent thermal dynamics higher influence:
 
-$$
-w_k = \exp\!\left(\ln(0.5)\cdot\frac{|x_k|}{10}\right)
-$$
+```math
+w_k = \exp\left(\ln(0.5)\cdot\frac{|x_k|}{10}\right)
+```
 
 Weighted linear regression parameters:
 
-$$
+```math
 \bar{x}_w = \frac{\sum w_k x_k}{\sum w_k}, \quad \bar{y}_w = \frac{\sum w_k y_k}{\sum w_k}, \quad \hat{\beta}_1 = \frac{\sum w_k(x_k - \bar{x}_w)(y_k - \bar{y}_w)}{\sum w_k(x_k - \bar{x}_w)^2}, \quad \hat{\beta}_0 = \bar{y}_w - \hat{\beta}_1\bar{x}_w
-$$
+```
 
-For each horizon $h \in \{5, 10, 15, 30\}\text{ min}$, the projected temperature and 95% prediction interval (with a $0.15^\circ\text{C}$ residual floor) are:
+For each horizon $h \in \lbrace 5, 10, 15, 30 \rbrace\text{ min}$, the projected temperature and 95% prediction interval (with a $0.15^\circ\mathrm{C}$ residual floor) are:
 
-$$
-\hat{y}(h) = \hat{\beta}_0 + \hat{\beta}_1 h, \qquad \sigma_{\text{res}} = \max\!\left(0.15,\; \sqrt{\frac{\sum_{k=1}^{n}\big(y_k - (\hat{\beta}_0 + \hat{\beta}_1 x_k)\big)^2}{\max(1, n - 2)}}\right)
-$$
+```math
+\hat{y}(h) = \hat{\beta}_0 + \hat{\beta}_1 h, \qquad \sigma_{\mathrm{res}} = \max\left(0.15,\ \sqrt{\frac{\sum_{k=1}^{n}(y_k - (\hat{\beta}_0 + \hat{\beta}_1 x_k))^2}{\max(1, n - 2)}}\right)
+```
 
-$$
-\text{PI}_{95\%}(h) = \hat{y}(h) \pm 1.96\,\sigma_{\text{res}}\sqrt{1 + \frac{1}{n} + \frac{(h - \bar{x})^2}{\max\!\big(1,\; \sum_{k=1}^{n}(x_k - \bar{x})^2\big)}}
-$$
+```math
+\mathrm{PI}_{95}(h) = \hat{y}(h) \pm 1.96\,\sigma_{\mathrm{res}}\sqrt{1 + \frac{1}{n} + \frac{(h - \bar{x})^2}{\max\left(1,\ \sum_{k=1}^{n}(x_k - \bar{x})^2\right)}}
+```
 
-If $\hat{\beta}_1$ moves toward an active limit $T_{\text{limit}}$ ($T_{\max}$ or $T_{\min}$), the estimated crossing time is $t_{\text{cross}} = \frac{T_{\text{limit}} - y_{\text{latest}}}{\hat{\beta}_1}$, triggering a `predictive_warning` whenever $0 < t_{\text{cross}} \le 30\text{ min}$.
+If $\hat{\beta}_1$ moves toward an active limit $T_{\mathrm{limit}}$ ($T_{\max}$ or $T_{\min}$), the estimated crossing time is $t_{\mathrm{cross}} = \frac{T_{\mathrm{limit}} - y_{\mathrm{latest}}}{\hat{\beta}_1}$, triggering a `predictive_warning` whenever $0 \lt t_{\mathrm{cross}} \le 30\text{ min}$.
 
 ---
 

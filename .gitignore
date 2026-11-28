@@ -1,0 +1,17 @@
+# Secrets and local environment files
+backend/.env
+backend/.env.*
+!backend/.env.example
+firmware/milkchill_esp32/config.h
+*.local
+
+# Python & Node artifacts
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+backend/.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+*.log
+.DS_Store
+Thumbs.db
